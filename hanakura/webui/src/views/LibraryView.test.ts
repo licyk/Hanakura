@@ -840,6 +840,7 @@ describe('scoped library root validation', () => {
     route.query = { root: 'B:models', path: 'other' };
     await flushPromises();
     expect(entries.every(([id]) => id === 'A:models')).toBe(true);
+    expect(queries.replace).toHaveBeenLastCalledWith({ query: { root: 'A:models', path: undefined } });
     expect(toValue(queries.entries.mock.calls[0][1])).toBe('');
     roots.data!.value = [];
     await flushPromises();

@@ -136,8 +136,15 @@ function selectScoped(location: { root: string | null; path: string }) {
     return;
   }
   const valid = scopedIds.value.includes(location.root ?? '');
-  rootId.value = valid ? location.root : scopedIds.value[0] ?? null;
-  path.value = valid && rootId.value !== COMBINED_VIEW_ID ? location.path : '';
+  const nextRoot = valid ? location.root : scopedIds.value[0] ?? null;
+  const nextPath = valid && nextRoot !== COMBINED_VIEW_ID ? location.path : '';
+  // When the fallback is already selected, the state watcher will not run. Replace the invalid
+  // link explicitly so a refresh or back/forward cannot reintroduce a stale group location.
+  if (rootId.value === nextRoot && path.value === nextPath && (location.root !== nextRoot || location.path !== nextPath)) {
+    route.replace({ root: nextRoot ?? undefined, path: nextPath || undefined });
+  }
+  rootId.value = nextRoot;
+  path.value = nextPath;
 }
 
 watch(
