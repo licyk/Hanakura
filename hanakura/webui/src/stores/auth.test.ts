@@ -9,7 +9,7 @@ beforeEach(() => {
 
 async function store() {
   const { createPinia } = await import('pinia');
-  const { useAuthStore } = await import('./auth');
+  const { useAuthStore } = await import('@/stores/auth');
   return useAuthStore(createPinia());
 }
 
@@ -28,27 +28,27 @@ describe('embedded access credentials', () => {
   });
 
   it('retains the page credential on refresh and accepts a fresh token without changing standalone storage', async () => {
-    const { bootstrapAccessToken } = await import('./auth');
+    const { bootstrapAccessToken } = await import('@/stores/auth');
     localStorage.setItem('hanakura:token', 'standalone-test');
     history.replaceState(null, '', '/#/browse?token=first-test');
     bootstrapAccessToken();
     (await store()).setToken('replacement-test');
     vi.resetModules();
-    (await import('./auth')).bootstrapAccessToken();
+    (await import('@/stores/auth')).bootstrapAccessToken();
     expect((await store()).token).toBe('replacement-test');
     history.replaceState(null, '', '/#/library?token=second-test');
-    (await import('./auth')).bootstrapAccessToken();
+    (await import('@/stores/auth')).bootstrapAccessToken();
     expect((await store()).token).toBe('second-test');
     (await store()).setToken(null);
     vi.resetModules();
-    (await import('./auth')).bootstrapAccessToken();
+    (await import('@/stores/auth')).bootstrapAccessToken();
     expect((await store()).token).toBeNull();
     expect(localStorage.getItem('hanakura:token')).toBe('standalone-test');
   });
 
   it('preserves standalone token persistence without an embedding credential', async () => {
     localStorage.setItem('hanakura:token', 'standalone-test');
-    (await import('./auth')).bootstrapAccessToken();
+    (await import('@/stores/auth')).bootstrapAccessToken();
     const auth = await store();
     expect(auth.token).toBe('standalone-test');
     auth.setToken('next-test');
