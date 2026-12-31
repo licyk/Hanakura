@@ -17,6 +17,7 @@ class RootInfo(Record):
     layout: LayoutName
     exists: bool
     kind: str | None = None
+    group: str | None = None
 
 
 class RootCreate(Record):

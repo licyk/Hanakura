@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { viewGroup } from '@/api/viewGroup';
 import { useClearFinished, useDownloads } from '@/api/queries/downloads';
 import DownloadItem from '@/components/DownloadItem.vue';
 import { formatBytes } from '@/format';
@@ -25,7 +26,7 @@ function clearAll() {
 <template>
   <SideSheet v-model:open="store.drawerOpen" :title="t('downloads.title')" :close-label="t('common.close')">
     <template #header-actions>
-      <AppButton v-if="hasFinished" variant="text" @click="clearAll">{{ t('downloads.clearFinished') }}</AppButton>
+      <AppButton v-if="!viewGroup && hasFinished" variant="text" @click="clearAll">{{ t('downloads.clearFinished') }}</AppButton>
     </template>
 
     <section v-if="uploads.items.length" class="group">

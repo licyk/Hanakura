@@ -117,8 +117,8 @@ class LibraryService:
 
     # -- roots --------------------------------------------------------------
 
-    def _roots(self) -> list[ModelRoot]:
-        return list(self.settings.settings.paths.model_roots)
+    def _roots(self, group: str | None = None) -> list[ModelRoot]:
+        return [r for r in self.settings.settings.paths.model_roots if group is None or r.group == group]
 
     def _root(self, root_id: str) -> ModelRoot:
         for root in self._roots():
@@ -145,10 +145,10 @@ class LibraryService:
 
     def _info(self, root: ModelRoot) -> RootInfo:
         path = self._path(root, resolve=False)
-        return RootInfo(id=root.id, name=root.name, path=str(path), layout=root.layout, exists=path.is_dir(), kind=root.kind)
+        return RootInfo(id=root.id, name=root.name, path=str(path), layout=root.layout, exists=path.is_dir(), kind=root.kind, group=root.group)
 
-    def list_roots(self) -> list[RootInfo]:
-        return [self._info(r) for r in self._roots()]
+    def list_roots(self, group: str | None = None) -> list[RootInfo]:
+        return [self._info(r) for r in self._roots(group)]
 
     def get_root(self, root_id: str) -> RootInfo:
         return self._info(self._root(root_id))
@@ -243,7 +243,7 @@ class LibraryService:
             return configured
         return default_folder(root.layout, self.root_path(root_id), kind or "") if kind else ""
 
-    def suggest_destination(self, kind: str | None = None, root_id: str | None = None, *, rel_dir: str | None = None) -> DownloadDestination:
+    def suggest_destination(self, kind: str | None = None, root_id: str | None = None, *, rel_dir: str | None = None, group: str | None = None) -> DownloadDestination:
         """Resolve the same default for API, CLI and UI without creating directories.
 
         An explicit root wins, followed by the kind mapping, the default root, a root whose
@@ -253,11 +253,15 @@ class LibraryService:
         configured = downloads.kind_destinations.get(kind or "")
         if root_id is None:
             root_id = configured.root_id if configured is not None else downloads.default_root
+            if group is not None and root_id not in {r.id for r in self._roots(group)}:
+                root_id = None
         if root_id is None:
-            roots = self.list_roots()
+            roots = self.list_roots(group)
             if not roots:
                 raise ValidationError("No destination: add a model root, or give a destination folder")
             root_id = next((r.id for r in roots if kind and r.kind == kind), roots[0].id)
+        if group is not None and self._root(root_id).group != group:
+            raise ValidationError("The destination does not belong to this model root group")
         root_path = self.root_path(root_id)
         rel = self.default_dest(root_id, kind) if rel_dir is None else rel_dir
         target = resolve_in_root(root_path, rel, follow_symlinks=self.follow_symlinks)
@@ -377,7 +381,7 @@ class LibraryService:
             return detected == kind
         return (entry.sidecar.kind if entry.sidecar else None) == kind or entry.folder_kind == kind or (kind == "unknown" and not entry.folder_kind)
 
-    def list_combined(self) -> CombinedListing:
+    def list_combined(self, group: str | None = None) -> CombinedListing:
         """Every root's top level side by side, as folders only, for the interface's "All folders".
 
         A root with files at its top level stays one folder, named after its own directory, so its
@@ -386,7 +390,8 @@ class LibraryService:
         left out, since the outer one already reaches it, and a directory reached twice through a
         link is listed once. Folders sharing a name are told apart by the name of their root.
         """
-        ordered = [r for r in self._roots() if not r.kind] + [r for r in self._roots() if r.kind]
+        roots = self._roots(group)
+        ordered = [r for r in roots if not r.kind] + [r for r in roots if r.kind]
         present: list[tuple[ModelRoot, Path]] = []
         missing: list[str] = []
         for r in ordered:

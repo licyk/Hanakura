@@ -49,6 +49,7 @@ export function connectSocket(qc: QueryClient): Socket<Listeners> {
     forgetJobs(p.job_ids);
     qc.setQueryData<DownloadJob[]>(keys.downloads, (old) => (old ?? []).filter((j) => !p.job_ids.includes(j.id)));
   });
+  socket.on('roots_changed', () => qc.invalidateQueries({ queryKey: ['library'] }));
   socket.on('library_changed', (p) => {
     qc.invalidateQueries({ queryKey: keys.entries(p.root_id) });
     qc.invalidateQueries({ queryKey: keys.entries(COMBINED_VIEW_ID) });

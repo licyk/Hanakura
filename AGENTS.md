@@ -693,6 +693,21 @@ hub.stop()
 
 How each part works, so it stays that way:
 
+- **Live managed roots.** An embedding application passes a complete, stable-ID root snapshot to
+  HanakuraServer.replace_model_roots. It replaces the in-memory pinned override, never the saved
+  settings or user files. RootsChangedEvent invalidates the root list and library queries, including
+  the combined view. An optional opaque ModelRoot.group scopes the browser view's root list,
+  combined listing and download suggestions. HanakuraServer.view_url(group) preserves this scope
+  across SPA navigation; unknown/removed groups remain empty. Group selection is a UI convenience,
+  not a separate security principal. Queued or resumed downloads on a managed root fail if that
+  root was moved rather than writing to the replacement directory.
+- **Embedded authentication.** HanakuraServer accepts a CredentialStore and BrowserTransport
+  supplied by its caller. The transport reserves an exact loopback callback path, opens the
+  browser, returns the raw callback query once, and ends the flow; Hanakura alone implements
+  Civitai PKCE, state, provider errors, token exchange and refresh. The UI polls its own existing
+  binding-cookie session; an external browser does not need that cookie. Tokens never appear in
+  the API response or provider-independent host UI. The service access token in view_url is
+  passed in a fragment, removed before the SPA mounts and used by its normal authenticated client.
 - **Pinned settings.** `SettingsService(overrides=…)` holds a layer above the file and the
   environment that is never written back, so `settings={...}` and locked `model_roots` cannot be
   changed through the API. `build_services(settings_overrides=…, roots_locked=…)` passes them on.

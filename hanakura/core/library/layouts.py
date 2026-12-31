@@ -123,7 +123,12 @@ def default_folder(layout: str, root: Path, kind: str) -> str:
     if layout == "comfyui" and (root / "models").is_dir() and not (root / "checkpoints").is_dir():
         # Root points at the ComfyUI installation folder.
         return f"models/{first}"
-    if layout == "sd-webui" and first.startswith("models/") and not (root / "models").is_dir() and any((root / n).is_dir() for n in ("Stable-diffusion", "Lora")):
+    if (
+        layout == "sd-webui"
+        and first.startswith("models/")
+        and not (root / "models").is_dir()
+        and (root.name.lower() == "models" or any((root / n).is_dir() for n in ("Stable-diffusion", "Lora")))
+    ):
         # Root points at the WebUI's models folder itself.
         return first.split("/", 1)[1]
     return first

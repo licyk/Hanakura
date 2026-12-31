@@ -35,7 +35,7 @@ dependencies = [
     "httpx",
     "huggingface_hub",
     "modelscope",
-    "typer>=0.26.7",
+    "typer>=0.26.7,<0.27",
     "rich",
     "Pillow",
     "send2trash",

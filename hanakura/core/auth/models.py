@@ -63,6 +63,7 @@ class CivitaiAuthStatus(Record):
     unavailable_reason: UnavailableReason | None = None
     manual_token_configured: bool
     env_override: bool
+    browser_managed: bool = False
     account: OAuthAccount | None = None
     scope: int | None = None
     expires_at: datetime | None = None
@@ -76,6 +77,7 @@ class AuthStart(Record):
     """Where to send the user: Civitai's consent page, or for a device sign-in its verification page."""
     expires_at: datetime
     flow: Flow = "browser"
+    opened_by_host: bool = False
     session_id: str
     user_code: str | None = None
     """The short code a device sign-in asks the user to confirm. Not a credential."""

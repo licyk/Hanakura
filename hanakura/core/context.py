@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from hanakura.core.auth import CivitaiAuthService, CredentialStore, open_store
+from hanakura.core.auth.browser import BrowserTransport
 from hanakura.core.db import Database
 from hanakura.core.detection import DetectionService
 from hanakura.core.downloads.manager import DownloadManager
@@ -47,6 +48,7 @@ def build_services(
     transport: httpx.BaseTransport | None = None,
     owned_downloads_only: bool = False,
     credential_store: CredentialStore | None = None,
+    browser_transport: BrowserTransport | None = None,
     settings_overrides: dict[str, Any] | None = None,
     roots_locked: bool = False,
 ) -> Services:
@@ -61,7 +63,9 @@ def build_services(
     http = HttpClientProvider(settings, transport=transport)
     detection = DetectionService(db)
     library = LibraryService(settings, detection, events, roots_locked=roots_locked)
-    auth = CivitaiAuthService(settings, credential_store or open_store(settings.data_dir, settings.settings.auth.civitai.use_keyring), http.get)
+    auth = CivitaiAuthService(
+        settings, credential_store or open_store(settings.data_dir, settings.settings.auth.civitai.use_keyring), http.get, browser_transport=browser_transport
+    )
     sources = SourceRegistry(settings, http.get, auth=auth)
     hubs = HubRegistry(settings, http.get)
     downloads = DownloadManager(settings, db, events, sources, hubs, library, detection, http, owned_only=owned_downloads_only)

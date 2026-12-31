@@ -392,3 +392,16 @@ python scripts/dev.py wheel              # the same, through the task runner
 
 A bare `python -m build` produces a wheel without the web UI, because setuptools packages only
 the files that exist when it runs; the server then logs a warning and serves the API only.
+
+### Live embedded model roots and authentication
+
+Embedding applications can set lock_model_roots=True, pass stable ModelRoot IDs and optional
+opaque group names, replace the complete list with hub.replace_model_roots(roots), and use
+hub.view_url(group) to open the corresponding model library (omitting the group opens all roots).
+Replacing a root list never deletes its files. The scoped view does not grant separate filesystem
+permissions; the ordinary service access token still protects the API.
+
+HanakuraServer accepts a CredentialStore and BrowserTransport supplied by an embedding program.
+The latter reserves an exact loopback callback path (or no listener for device login), opens the
+system browser, returns the raw callback query once, and releases the flow. Hanakura keeps the
+provider-specific PKCE, state validation, exchange, refresh, and normal UI status logic.

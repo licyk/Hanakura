@@ -358,3 +358,12 @@ python scripts/dev.py wheel              # 同上，通过任务脚本运行
 
 直接运行 `python -m build` 得到的 wheel 不含网页界面，因为 setuptools 只打包运行时已存在的文件；
 此时服务器会记录一条警告，只提供 API。
+
+### 嵌入式动态模型目录与鉴权
+
+嵌入程序可以设置 lock_model_roots=True，给 ModelRoot 指定稳定 ID 和可选的分组标识，通过
+hub.replace_model_roots(roots) 原子更新完整目录列表，并使用 hub.view_url(group) 打开该分组的模型库；
+不指定分组时打开所有目录。替换目录登记不会删除用户文件。分组用于界面范围选择，不是独立的访问权限边界。
+
+HanakuraServer 支持注入 CredentialStore 与 BrowserTransport。嵌入程序可以提供系统浏览器、本地回调
+和凭据存储；Hanakura 自己处理 Civitai 的 PKCE、state 校验、授权码交换和刷新及登录状态。

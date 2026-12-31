@@ -22,6 +22,7 @@ from collections.abc import Callable
 
 import httpx
 
+from hanakura.core.auth.browser import BrowserTransport, HostedBrowserLogin
 from hanakura.core.auth.clients import BUNDLED_PROFILES, ClientProfile, Flow, ResolvedClient, UnavailableReason, resolve_client, scope_granted
 from hanakura.core.auth.device import MAX_DEVICE_SESSIONS, DevicePoller, Wait
 from hanakura.core.auth.models import AuthErrorReason, AuthStart, CivitaiAuthStatus, CredentialSource, FlowChoice, LoginSession, OAuthAccount, OAuthState
@@ -55,6 +56,7 @@ class CivitaiAuthService:
         lock: CredentialLock | None = None,
         profiles: tuple[ClientProfile, ...] = BUNDLED_PROFILES,
         device_wait: Wait | None = None,
+        browser_transport: BrowserTransport | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
@@ -71,6 +73,7 @@ class CivitaiAuthService:
         # Raised by every connection and disconnection, so a refresh that was already running
         # cannot write the old pair back afterwards.
         self._epoch = 0
+        self.hosted_browser = HostedBrowserLogin(self, browser_transport) if browser_transport else None
         self.device = DevicePoller(self.transactions, self._oauth_client_for, self._commit_device, wait=device_wait)
         # Saving a manual token selects manual mode, however it was saved: the API, the command
         # line or an edited settings file.
@@ -90,6 +93,8 @@ class CivitaiAuthService:
 
     def close(self) -> None:
         """Stop every sign-in still waiting; nothing they would have stored is written afterwards."""
+        if self.hosted_browser:
+            self.hosted_browser.close()
         self.device.close()
 
     # -- configuration ------------------------------------------------------
@@ -437,6 +442,7 @@ class CivitaiAuthService:
             credential_source=source,
             oauth_state=state,
             oauth_enabled=self.config.oauth_enabled,
+            browser_managed=self.hosted_browser is not None,
             oauth_configured=client is not None,
             client_source=client.source if client else None,
             client_name=client.name if client else None,

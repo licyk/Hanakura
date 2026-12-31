@@ -28,9 +28,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
+from urllib.parse import urlencode
 
+from hanakura.core.auth.browser import BrowserTransport
+from hanakura.core.auth.store import CredentialStore, OAuthCredentials
 from hanakura.core.context import Services, build_services
 from hanakura.core.errors import ValidationError
+from hanakura.core.events.models import RootsChangedEvent
 from hanakura.core.library.models import COMBINED_VIEW_ID
 from hanakura.core.net.ports import PortUnavailableError, bind_first_free_port, is_loopback
 from hanakura.core.settings.models import LayoutName
@@ -56,6 +60,7 @@ class ModelRoot:
     name: str | None = None
     id: str | None = None
     kind: str | None = None
+    group: str | None = None
 
     def to_settings(self) -> dict[str, Any]:
         if self.id == COMBINED_VIEW_ID:
@@ -67,6 +72,7 @@ class ModelRoot:
             "path": str(path),
             "layout": self.layout,
             "kind": self.kind,
+            "group": self.group,
         }
 
 
@@ -88,6 +94,8 @@ class HanakuraServer:
         public_base_url: str | None = None,
         open_browser: bool = False,
         access_token: str | None = None,
+        credential_store: CredentialStore | None = None,
+        browser_transport: BrowserTransport | None = None,
         settings: dict[str, Any] | None = None,
         log_level: str = "warning",
     ) -> None:
@@ -125,6 +133,8 @@ class HanakuraServer:
         self.strict_port = strict_port
         self._requested_port = port
         self._log_level = log_level
+        self.credential_store = credential_store
+        self.browser_transport = browser_transport
 
         roots = [r if isinstance(r, ModelRoot) else ModelRoot(r) for r in (model_roots or [])]
         overrides: dict[str, Any] = {k: dict(v) if isinstance(v, dict) else v for k, v in (settings or {}).items()}
@@ -140,8 +150,8 @@ class HanakuraServer:
             overrides["library"] = {**(overrides.get("library") or {}), "combined_view": combined_view}
         # Locked roots are an override, so they cannot be edited or lost; unlocked ones are a
         # starting point the user may add to, so they are saved normally at start-up.
-        if model_roots is not None and lock_model_roots:
-            overrides["paths"] = {**(overrides.get("paths") or {}), "model_roots": [r.to_settings() for r in roots]}
+        if lock_model_roots:
+            overrides["paths"] = {**(overrides.get("paths") or {}), "model_roots": self._root_records(roots)}
         self._roots = roots
         self._overrides = overrides
 
@@ -151,6 +161,40 @@ class HanakuraServer:
         self._thread: threading.Thread | None = None
         self._url: str | None = None
 
+    @staticmethod
+    def _root_records(roots: list[ModelRoot]) -> list[dict[str, Any]]:
+        records = [r.to_settings() for r in roots]
+        if len({r["id"] for r in records}) != len(records):
+            raise ValidationError("Model root IDs must be unique")
+        return records
+
+    def replace_model_roots(self, model_roots: Iterable[ModelRoot | str | Path]) -> None:
+        """Replace the managed roots in memory; no models or saved user roots are removed."""
+        if not self.lock_model_roots:
+            raise ValidationError("Replacing roots requires lock_model_roots=True")
+        roots = [r if isinstance(r, ModelRoot) else ModelRoot(r) for r in model_roots]
+        records = self._root_records(roots)
+        overrides = {**self._overrides, "paths": {**(self._overrides.get("paths") or {}), "model_roots": records}}
+        if overrides == self._overrides:
+            return
+        if self.services is not None:
+            self.services.settings.replace_overrides(overrides)
+            self.services.events.publish(RootsChangedEvent())
+        self._roots, self._overrides = roots, overrides
+
+    def view_url(self, group: str | None = None, page: str = "library") -> str:
+        """A web UI location, optionally restricted to an opaque root group in the UI.
+
+        The access token stays in the fragment (not a server request URL); the UI removes it
+        before mounting and uses its normal authenticated client.
+        """
+        url = self.url.rstrip("/") + "/"
+        if group is not None:
+            url += "?" + urlencode({"scope": group})
+        token = self.services.settings.settings.server.access_token if self.services else None
+        query = urlencode({"token": token}) if token else ""
+        return url + "#/" + page.lstrip("/") + ("?" + query if query else "")
+
     # -- lifecycle ----------------------------------------------------------
 
     def _build(self) -> Services:
@@ -159,6 +203,8 @@ class HanakuraServer:
             settings_path=self.settings_path,
             settings_overrides=self._overrides,
             roots_locked=self.lock_model_roots,
+            credential_store=self.credential_store,
+            browser_transport=self.browser_transport,
         )
         if self._roots and not self.lock_model_roots:
             self._seed_roots(services)
@@ -309,7 +355,7 @@ def serve(block: bool = False, **options: Any) -> HanakuraServer:
     return server
 
 
-__all__ = ["HanakuraServer", "LayoutName", "ModelRoot", "serve"]
+__all__ = ["BrowserTransport", "CredentialStore", "HanakuraServer", "LayoutName", "ModelRoot", "OAuthCredentials", "serve"]
 
 # Re-exported for type checking in host applications.
 Layout = Literal["comfyui", "sd-webui", "custom"]

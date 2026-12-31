@@ -5,6 +5,8 @@ from typing import Any
 
 import pytest
 
+from hanakura.core import context
+from hanakura.core.auth.store import FileCredentialStore
 from hanakura.core.context import Services, build_services
 from hanakura.core.library.models import RootCreate
 
@@ -28,6 +30,13 @@ LORA_SD1 = {
     "lora_unet_down_blocks_0_attentions_0_transformer_blocks_0_attn2_to_k.lora_down.weight": [8, 768],
     "lora_unet_down_blocks_0_attentions_0_transformer_blocks_0_attn2_to_k.lora_up.weight": [320, 8],
 }
+
+
+@pytest.fixture(autouse=True)
+def isolate_credential_store(monkeypatch):
+    # Every service built by a test uses a temporary data directory, not the user's OS keychain.
+    # Dedicated keyring tests exercise open_store directly with a fake backend.
+    monkeypatch.setattr(context, "open_store", lambda data_dir, *_args: FileCredentialStore(data_dir))
 
 
 @pytest.fixture

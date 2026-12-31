@@ -3,8 +3,9 @@ import { computed, type MaybeRefOrGetter, toValue } from 'vue';
 import { api, unwrap } from '@/api/client';
 import { COMBINED_VIEW_ID, keys } from '@/api/queries/keys';
 import type { S } from '@/api/types';
+import { viewGroup } from '@/api/viewGroup';
 
-export const useRoots = () => useQuery({ queryKey: keys.roots, queryFn: () => unwrap(api.GET('/api/v1/library/roots')) });
+export const useRoots = () => useQuery({ queryKey: keys.roots, queryFn: () => unwrap(api.GET('/api/v1/library/roots', viewGroup ? { params: { query: { group: viewGroup } } } : {})) });
 
 /** Turn an absolute folder on the server, such as a finished download's, into a root and a path. */
 export const locatePath = (path: string) => unwrap(api.GET('/api/v1/library/locate', { params: { query: { path } } }));
@@ -28,7 +29,7 @@ export function useCombinedEntries(enabled: MaybeRefOrGetter<boolean>) {
   return useQuery({
     queryKey: keys.entries(COMBINED_VIEW_ID, ''),
     enabled: computed(() => toValue(enabled)),
-    queryFn: () => unwrap(api.GET('/api/v1/library/combined/entries')),
+    queryFn: () => unwrap(api.GET('/api/v1/library/combined/entries', viewGroup ? { params: { query: { group: viewGroup } } } : {})),
     placeholderData: (prev) => prev,
   });
 }

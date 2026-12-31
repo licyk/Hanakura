@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useQueryClient } from '@tanstack/vue-query';
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { viewGroup } from '@/api/viewGroup';
 import { previewUrl, saveFile } from '@/api/client';
 import { COMBINED_VIEW_ID, keys } from '@/api/queries/keys';
 import { useCombinedEntries, useEntries, useLibraryMutations, useRoots, useTree } from '@/api/queries/library';
@@ -276,6 +277,10 @@ function selectWith(item: Item, mods: { shiftKey?: boolean; ctrlKey?: boolean; m
   return false;
 }
 const selected = computed(() => [...selection.value.values()]);
+watch(sortedRoots, (list) => {
+  const ids = new Set(list.map((root) => root.id));
+  selection.value = new Map([...selection.value].filter(([, item]) => ids.has(item.root_id)));
+});
 // A whole root cannot be moved or deleted, so it is never part of a selection.
 const selectable = computed(() => items.value.filter((i) => !(i.type === 'folder' && i.isRoot)));
 const selectableTotal = computed(() => new Set([...selection.value.keys(), ...selectable.value.map((i) => refKey(itemRef(i)))]).size);
@@ -365,7 +370,9 @@ function dropInto(event: DragEvent, destRoot: string | null, dir: string) {
   dropKey.value = null;
   if (!destRoot || !carriesRefs(event)) return;
   event.preventDefault();
-  const items = readDrop(event, destRoot, dir);
+  const allowed = new Set(roots.data.value?.map((root) => root.id) ?? []);
+  if (viewGroup && !allowed.has(destRoot)) return;
+  const items = readDrop(event, destRoot, dir).filter((item) => !viewGroup || allowed.has(item.root_id));
   if (!items.length) return;
   const folder = dir.split('/').pop() || (roots.data.value?.find((r) => r.id === destRoot)?.name ?? '/');
   m.move.mutate(

@@ -38,8 +38,8 @@ class ScanResult(Record):
 
 
 @router.get("/destination", operation_id="suggest_download_destination")
-def suggest_destination(services: ServicesDep, kind: str | None = None, root_id: str | None = None) -> DownloadDestination:
-    return services.library.suggest_destination(kind, root_id)
+def suggest_destination(services: ServicesDep, kind: str | None = None, root_id: str | None = None, group: str | None = None) -> DownloadDestination:
+    return services.library.suggest_destination(kind, root_id, group=group)
 
 
 @router.get("/locate", operation_id="locate_path")
@@ -50,8 +50,8 @@ def locate_path(services: ServicesDep, path: str = Query(description="Absolute p
 
 
 @router.get("/roots", operation_id="list_roots")
-def list_roots(services: ServicesDep) -> list[RootInfo]:
-    return services.library.list_roots()
+def list_roots(services: ServicesDep, group: str | None = None) -> list[RootInfo]:
+    return services.library.list_roots(group)
 
 
 @router.post("/roots", operation_id="add_root", status_code=status.HTTP_201_CREATED)
@@ -70,9 +70,9 @@ def remove_root(services: ServicesDep, root_id: str) -> None:
 
 
 @router.get("/combined/entries", operation_id="list_combined_entries")
-def list_combined_entries(services: ServicesDep) -> CombinedListing:
+def list_combined_entries(services: ServicesDep, group: str | None = None) -> CombinedListing:
     """The top level of every root side by side, as folders; library.combined_view only decides whether the interface offers it."""
-    return services.library.list_combined()
+    return services.library.list_combined(group)
 
 
 @router.get("/roots/{root_id}/entries", operation_id="list_entries")

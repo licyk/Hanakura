@@ -17,6 +17,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -180,7 +181,7 @@ def _system_keyring() -> Any | None:
                 usable.append(cls())
         except Exception:  # a backend whose libraries are missing is simply not there
             logger.debug("Keyring backend %s is unavailable", name, exc_info=True)
-    return max(usable, key=lambda backend: backend.priority, default=None)
+    return max(usable, key=attrgetter("priority")) if usable else None
 
 
 def open_store(data_dir: Path, use_keyring: bool = True) -> CredentialStore:

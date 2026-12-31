@@ -34,7 +34,7 @@ const rootOptions = computed(() => (roots.data.value ?? []).map((r) => ({ value:
     </div>
     <template #actions>
       <AppButton variant="text" @click="open = false">{{ t('common.cancel') }}</AppButton>
-      <AppButton :loading="loading" :disabled="!target" @click="emit('confirm', { rootId: target!, dir })">{{ t('common.move') }}</AppButton>
+      <AppButton :loading="loading" :disabled="!target || !rootOptions.some((r) => r.value === target)" @click="emit('confirm', { rootId: target!, dir })">{{ t('common.move') }}</AppButton>
     </template>
   </AppDialog>
 </template>

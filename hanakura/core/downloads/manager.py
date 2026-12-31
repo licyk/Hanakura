@@ -396,7 +396,10 @@ class DownloadManager:
         root_path = self.library.root_path(job.root_id)
         if not root_path.is_dir():
             raise NotFoundError(f"The model folder of this download is missing: {root_path}", {"root_id": job.root_id})
-        return resolve_in_root(root_path, job.rel_dir, follow_symlinks=self.library.follow_symlinks) if job.rel_dir else root_path
+        dest = resolve_in_root(root_path, job.rel_dir, follow_symlinks=self.library.follow_symlinks) if job.rel_dir else root_path
+        if self.library.roots_locked and dest != Path(job.dest_dir).resolve():
+            raise ConflictError("The managed model folder moved; create a new download for its new location")
+        return dest
 
     def _discard_partial(self, job: DownloadJob) -> None:
         try:

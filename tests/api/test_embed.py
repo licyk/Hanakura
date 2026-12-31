@@ -1,5 +1,6 @@
 """Embedding Hanakura in another application: HanakuraServer and the route prefix."""
 
+import json
 import socket
 import urllib.error
 import urllib.request
@@ -43,7 +44,7 @@ def test_start_returns_a_url_and_serves(tmp_path, models):
         status, body = get(f"{url}/api/v1/app/health")
         assert status == 200 and '"status":"ok"' in body.replace(" ", "")
         status, body = get(f"{url}/api/v1/library/roots")
-        assert status == 200 and str(models.resolve()) in body
+        assert status == 200 and json.loads(body)[0]["path"] == str(models.resolve())
     finally:
         hub.stop()
     assert not hub.running
@@ -279,3 +280,37 @@ def test_prefix_over_a_real_server(tmp_path, models):
         assert get(f"{base}/api/v1/app/health")[0] == 404
     finally:
         hub.stop()
+
+
+def test_replace_locked_roots_and_group_views(tmp_path, models):
+    from urllib.parse import parse_qs, urlsplit
+
+    other = tmp_path / "other"
+    other.mkdir()
+    with HanakuraServer(data_dir=tmp_path / "data", model_roots=[ModelRoot(models, id="a", group="one")], lock_model_roots=True, combined_view=True, port=0) as hub:
+        assert hub.services is not None
+        url = hub.url
+        assert [r["id"] for r in json.loads(get(f"{url}/api/v1/library/roots?group=one")[1])] == ["a"]
+        hub.replace_model_roots([ModelRoot(models, id="a", group="one"), ModelRoot(other, id="b", group="two")])
+        assert [r["id"] for r in json.loads(get(f"{url}/api/v1/library/roots")[1])] == ["a", "b"]
+        assert [r["id"] for r in json.loads(get(f"{url}/api/v1/library/roots?group=two")[1])] == ["b"]
+        assert hub.services.library.suggest_destination(group="two").root_id == "b"
+        assert get(f"{url}/api/v1/library/destination?group=two&root_id=a")[0] != 200
+        hub.replace_model_roots([ModelRoot(other, id="b", group="two")])
+        assert json.loads(get(f"{url}/api/v1/library/roots?group=one")[1]) == []
+        assert get(f"{url}/api/v1/library/destination?group=one")[0] != 200
+        assert (models / "loras" / "one.safetensors").exists()
+        assert not hub.services.settings.path.exists()
+        assert parse_qs(urlsplit(hub.view_url("two")).query) == {"scope": ["two"]}
+        hub.replace_model_roots([])
+        assert json.loads(get(f"{url}/api/v1/library/roots")[1]) == []
+
+
+def test_view_url_keeps_access_token_out_of_request(tmp_path):
+    from urllib.parse import urlsplit
+
+    with HanakuraServer(data_dir=tmp_path, lock_model_roots=True, access_token="test-token", port=0) as hub:
+        view = urlsplit(hub.view_url("group with spaces"))
+        assert view.query == "scope=group+with+spaces"
+        assert view.fragment == "/library?token=test-token"
+        assert get(f"{hub.url}/api/v1/library/roots")[0] == 401

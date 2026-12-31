@@ -166,6 +166,20 @@ class SettingsService:
 
     # -- saving ------------------------------------------------------------
 
+    def replace_overrides(self, overrides: dict[str, Any]) -> Settings:
+        """Replace the embedding application's override layer atomically, without saving it."""
+        with self._lock:
+            candidate = copy.deepcopy(overrides)
+            base = _deep_merge(Settings().model_dump(), _deep_merge(self._file_data, self.env_overrides()))
+            effective = self._validate(_deep_merge(base, candidate))
+            if candidate == self._overrides and effective == self._settings:
+                return self._settings
+            self._overrides = candidate
+            self._settings = effective
+        for listener in self._listeners:
+            listener(effective)
+        return effective
+
     def update(self, patch: dict[str, Any]) -> Settings:
         """Deep-merge ``patch`` into the file settings, validate, save and return the effective settings.
 

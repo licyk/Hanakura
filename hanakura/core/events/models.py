@@ -63,6 +63,10 @@ class DownloadProgressEvent(EventBase):
     speed: float
 
 
+class RootsChangedEvent(EventBase):
+    __event_name__ = "roots_changed"
+
+
 class LibraryChangedEvent(EventBase):
     __event_name__ = "library_changed"
     root_id: str

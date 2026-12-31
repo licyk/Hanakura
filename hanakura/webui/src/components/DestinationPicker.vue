@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { api, unwrap } from '@/api/client';
+import { viewGroup } from '@/api/viewGroup';
 import { useRoots } from '@/api/queries/library';
 import { useI18n } from '@/i18n';
 import { AppButton, AppDialog, Checkbox, PathField, SelectField, TextField } from '@/ui';
@@ -29,7 +30,7 @@ let requestId = 0;
 const edited = ref(false);
 onBeforeUnmount(() => requestId++);
 
-const rootOptions = computed(() => [...(roots.data.value ?? []).map((r) => ({ value: r.id, label: r.name })), { value: '__abs__', label: t('dest.absolute') }]);
+const rootOptions = computed(() => [...(roots.data.value ?? []).map((r) => ({ value: r.id, label: r.name })), ...(!viewGroup ? [{ value: '__abs__', label: t('dest.absolute') }] : [])]);
 watch([open, () => props.kind], () => {
   requestId++;
   rootId.value = null;
@@ -45,13 +46,13 @@ watch([open, rootId, () => props.kind, () => roots.data.value], async () => {
   error.value = '';
   if (!open.value || !roots.data.value || rootId.value === '__abs__') return;
   if (!roots.data.value.length) {
-    rootId.value = '__abs__';
+    rootId.value = viewGroup ? null : '__abs__';
     return;
   }
   suggesting.value = true;
   try {
     const destination = await unwrap(api.GET('/api/v1/library/destination', {
-      params: { query: { kind: props.kind ?? undefined, root_id: rootId.value ?? undefined } },
+      params: { query: { kind: props.kind ?? undefined, root_id: rootId.value ?? undefined, ...(viewGroup ? { group: viewGroup } : {}) } },
     }));
     if (id !== requestId) return;
     rootId.value = destination.root_id;
@@ -74,7 +75,7 @@ function confirm() {
   else emit('confirm', { root_id: rootId.value, rel_dir: relDir.value.trim(), overwrite: overwrite.value });
 }
 
-const canConfirm = computed(() => !!rootId.value && !error.value && !suggesting.value && !props.loading && (rootId.value !== '__abs__' || !!absolute.value.trim()));
+const canConfirm = computed(() => !!rootId.value && !error.value && !suggesting.value && !props.loading && (viewGroup ? roots.data.value?.some((r) => r.id === rootId.value) === true : rootId.value !== '__abs__' || !!absolute.value.trim()));
 </script>
 
 <template>

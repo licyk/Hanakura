@@ -16,6 +16,7 @@ from fastapi.responses import RedirectResponse
 from hanakura.api.deps import ServicesDep
 from hanakura.api.errors import ERROR_RESPONSES
 from hanakura.api.paths import public_prefix
+from hanakura.core.auth.browser import reason_for_callback_error
 from hanakura.core.auth.clients import ResolvedClient
 from hanakura.core.auth.models import AuthErrorReason, AuthStart, CivitaiAuthStatus, LoginSession, MethodRequest, StartRequest
 from hanakura.core.auth.oauth_client import reason_of
@@ -130,12 +131,17 @@ def start(request: Request, response: Response, services: ServicesDep, body: Sta
     if return_to and (urlsplit(return_to).scheme or return_to.startswith("//")):
         raise ValidationError("return_to must be a path inside this application")
     client = services.auth.require_client()
-    redirect, unavailable = _browser_callback(request, services)
-    flow = services.auth.choose_flow(body.flow, redirect is not None, unavailable)
-    result, secret = services.auth.start(redirect, return_to, flow=flow, binding_secret=request.cookies.get(BINDING_COOKIE))
+    hosted = services.auth.hosted_browser
+    redirect, unavailable = _browser_callback(request, services) if hosted is None else (None, None)
+    flow = services.auth.choose_flow(body.flow, hosted is not None or redirect is not None, unavailable)
+    binding = request.cookies.get(BINDING_COOKIE)
+    if hosted:
+        result, secret = hosted.start(flow, return_to, binding)
+    else:
+        result, secret = services.auth.start(redirect, return_to, flow=flow, binding_secret=binding)
     prefix = public_prefix(request)
     response.set_cookie(BINDING_COOKIE, secret, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax", secure=_secure(request), path=f"{prefix}{AUTH_PATH}")
-    if flow == "browser" and client.callback_path:
+    if not hosted and flow == "browser" and client.callback_path:
         response.set_cookie(ROOT_BINDING_COOKIE, secret, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax", secure=_secure(request), path=client.callback_path)
     response.headers["Cache-Control"] = "no-store"
     return result
@@ -154,18 +160,6 @@ def cancel_session(request: Request, services: ServicesDep, session_id: str) -> 
     return services.auth.cancel_session(session_id, request.cookies.get(BINDING_COOKIE))
 
 
-def _reason_for_callback_error(error: str, description: str) -> AuthErrorReason:
-    if error == "access_denied":
-        return "denied"
-    if error == "invalid_scope":
-        return "insufficient_scope"
-    if error in ("invalid_client", "unauthorized_client"):
-        return "client_unavailable"
-    if "redirect_uri" in description:
-        return "redirect_mismatch"
-    return "failed"
-
-
 def _finish(request: Request, services: ServicesDep, code: str | None, state: str | None, error: str | None, error_description: str | None, root: bool) -> Response:
     """Shared by both callbacks. Never shows a token, and keeps no authorization data in the URL."""
     cookie_name = ROOT_BINDING_COOKIE if root else BINDING_COOKIE
@@ -176,7 +170,7 @@ def _finish(request: Request, services: ServicesDep, code: str | None, state: st
     if error:
         error = _CONTROL.sub(" ", error)[:64]
         description = _CONTROL.sub(" ", error_description or "")[:200]
-        reason = _reason_for_callback_error(error, description)
+        reason = reason_for_callback_error(error, description)
         logger.info("Civitai authorization was refused: %s", error)
         if state:
             services.auth.deny(state, binding, reason, f"Civitai refused the authorization ({description or error}).")
@@ -227,6 +221,8 @@ def root_callback(
 
 @router.get("/status", operation_id="get_civitai_auth_status")
 def status(request: Request, services: ServicesDep) -> CivitaiAuthStatus:
+    if services.auth.hosted_browser:
+        return services.auth.status(browser_available=True)
     redirect, _unavailable = _browser_callback(request, services)
     return services.auth.status(browser_available=redirect is not None, browser_reason="callback_unsupported" if redirect is None else None)
 

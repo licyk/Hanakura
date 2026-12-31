@@ -139,9 +139,15 @@ onMounted(() => {
 
 async function signIn(flow: SignInFlow) {
   // Opened before anything is awaited: a browser allows a new tab only while handling the click.
-  const tab = openTab();
+  const tab = state.value?.browser_managed ? null : openTab();
   try {
     const begun = await start.mutateAsync({ returnTo: tab ? '/#/settings?civitai_tab=1' : '/#/settings', flow });
+    if (begun.opened_by_host) {
+      tab?.close();
+      sessionId.value = begun.session_id;
+      status.refetch();
+      return;
+    }
     if (begun.flow === 'browser' && !tab) {
       // With the new tab blocked, Civitai's page replaces this one and comes back here.
       window.location.assign(begun.authorization_url);
@@ -231,13 +237,13 @@ function saveToken(token: string | null) {
     <div v-if="device" class="device" role="status" aria-live="polite">
       <span class="type-body-medium">{{ t('auth.device.prompt') }}</span>
       <span class="code type-headline-small">{{ device.user_code }}</span>
-      <a class="type-body-small link" :href="verificationUrl" target="_blank" rel="noopener noreferrer">{{ device.verification_uri }}</a>
+      <a v-if="!state?.browser_managed" class="type-body-small link" :href="verificationUrl" target="_blank" rel="noopener noreferrer">{{ device.verification_uri }}</a>
       <ProgressBar :label="t('auth.device.waiting')" />
       <div class="device-actions">
         <span class="type-body-small muted">{{ t('auth.device.remaining', { time: remaining }) }}</span>
         <span class="device-buttons">
           <AppButton variant="text" :loading="cancelSession.isPending.value" @click="cancel">{{ t('common.cancel') }}</AppButton>
-          <AppButton variant="tonal" :icon="icons.ExternalLink" @click="openVerification(verificationUrl)">{{ t('auth.device.open') }}</AppButton>
+          <AppButton v-if="!state?.browser_managed" variant="tonal" :icon="icons.ExternalLink" @click="openVerification(verificationUrl)">{{ t('auth.device.open') }}</AppButton>
         </span>
       </div>
     </div>

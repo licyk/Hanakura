@@ -1,9 +1,22 @@
+import { computed } from 'vue';
+import { useRoots } from '@/api/queries/library';
+import { viewGroup } from '@/api/viewGroup';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query';
 import { api, unwrap } from '@/api/client';
 import { keys } from '@/api/queries/keys';
 import type { DownloadCreate, DownloadJob } from '@/api/types';
 
-export const useDownloads = () => useQuery({ queryKey: keys.downloads, queryFn: () => unwrap(api.GET('/api/v1/downloads')) });
+export function useDownloads() {
+  const roots = viewGroup ? useRoots() : null;
+  return useQuery(computed(() => {
+    const ids = new Set(roots?.data.value?.map((root) => root.id) ?? []);
+    return {
+      queryKey: keys.downloads,
+      queryFn: () => unwrap(api.GET('/api/v1/downloads')),
+      select: (jobs: DownloadJob[]) => viewGroup ? jobs.filter((job) => job.root_id && ids.has(job.root_id)) : jobs,
+    };
+  }));
+}
 
 /** Replace or insert one job in the cached list (used by socket events and mutations). */
 export function upsertJob(list: DownloadJob[] | undefined, job: DownloadJob): DownloadJob[] {

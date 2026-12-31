@@ -831,6 +831,11 @@ export interface components {
              * @enum {string}
              */
             flow: "browser" | "device";
+            /**
+             * Opened By Host
+             * @default false
+             */
+            opened_by_host: boolean;
             /** Session Id */
             session_id: string;
             /** User Code */
@@ -915,6 +920,11 @@ export interface components {
             manual_token_configured: boolean;
             /** Env Override */
             env_override: boolean;
+            /**
+             * Browser Managed
+             * @default false
+             */
+            browser_managed: boolean;
             account: components["schemas"]["OAuthAccount"] | null;
             /** Scope */
             scope: number | null;
@@ -1679,6 +1689,8 @@ export interface components {
              * @enum {string}
              */
             layout: "comfyui" | "sd-webui" | "custom";
+            /** Group */
+            group: string | null;
             /** Kind */
             kind: string | null;
         };
@@ -1947,6 +1959,8 @@ export interface components {
             exists: boolean;
             /** Kind */
             kind: string | null;
+            /** Group */
+            group: string | null;
         };
         /** RootUpdate */
         RootUpdate: {
@@ -1959,6 +1973,8 @@ export interface components {
             /** Kind */
             kind?: string | null;
         };
+        /** RootsChangedEvent */
+        RootsChangedEvent: Record<string, never>;
         /** ScanResult */
         ScanResult: {
             /** Started */
@@ -1982,6 +1998,7 @@ export interface components {
             download_started: components["schemas"]["DownloadStartedEvent"];
             import_progress: components["schemas"]["ImportProgressEvent"];
             library_changed: components["schemas"]["LibraryChangedEvent"];
+            roots_changed: components["schemas"]["RootsChangedEvent"];
         };
         /** ServerSettingsView */
         ServerSettingsView: {
@@ -3800,6 +3817,7 @@ export interface operations {
             query?: {
                 kind?: string | null;
                 root_id?: string | null;
+                group?: string | null;
             };
             header?: never;
             path?: never;
@@ -3915,7 +3933,9 @@ export interface operations {
     };
     list_roots: {
         parameters: {
-            query?: never;
+            query?: {
+                group?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3956,6 +3976,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4140,7 +4169,9 @@ export interface operations {
     };
     list_combined_entries: {
         parameters: {
-            query?: never;
+            query?: {
+                group?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4181,6 +4212,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

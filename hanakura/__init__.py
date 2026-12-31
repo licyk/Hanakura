@@ -13,11 +13,11 @@ from typing import TYPE_CHECKING, Any
 from hanakura.version import VERSION
 
 if TYPE_CHECKING:
-    from hanakura.embed import HanakuraServer, ModelRoot, serve
+    from hanakura.embed import BrowserTransport, CredentialStore, HanakuraServer, ModelRoot, OAuthCredentials, serve
 
-__all__ = ["VERSION", "HanakuraServer", "ModelRoot", "serve"]
+__all__ = ["VERSION", "BrowserTransport", "CredentialStore", "HanakuraServer", "ModelRoot", "OAuthCredentials", "serve"]
 
-_LAZY = {"HanakuraServer", "ModelRoot", "serve"}
+_LAZY = {"HanakuraServer", "ModelRoot", "BrowserTransport", "CredentialStore", "OAuthCredentials", "serve"}
 
 
 def __getattr__(name: str) -> Any:

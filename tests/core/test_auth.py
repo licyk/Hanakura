@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import os
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -392,8 +393,9 @@ def test_file_store_is_private(tmp_path):
     store = FileCredentialStore(tmp_path)
     store.save(OAuthCredentials(access_token="a", refresh_token="r"))
     assert store.load().access_token == "a"
-    assert oct(store.path.stat().st_mode)[-3:] == "600"
-    assert oct(store.directory.stat().st_mode)[-3:] == "700"
+    if os.name != "nt":
+        assert oct(store.path.stat().st_mode)[-3:] == "600"
+        assert oct(store.directory.stat().st_mode)[-3:] == "700"
     store.clear()
     assert store.load() is None
 
@@ -851,3 +853,68 @@ def test_choose_flow(services):
     assert raised.value.detail["reason"] == "callback_unsupported"
     with pytest.raises(ValidationError):
         services.auth.choose_flow("device")
+
+
+class HostBrowser:
+    def __init__(self, correct_state=True):
+        self.correct_state = correct_state
+        self.opened = []
+        self.ended = []
+        self.callback_path = None
+        self.query = None
+
+    def begin(self, callback_path):
+        self.callback_path = callback_path
+        return "host-flow", f"http://127.0.0.1:12345{callback_path}" if callback_path else None
+
+    def open(self, flow_id, url):
+        self.opened.append((flow_id, url))
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        self.query = f"state={state if self.correct_state else 'incorrect'}&code=test-code"
+
+    def callback(self, flow_id):
+        query, self.query = self.query, None
+        return query
+
+    def end(self, flow_id):
+        self.ended.append(flow_id)
+
+
+@pytest.mark.parametrize("correct_state", [True, False])
+def test_host_managed_browser_uses_provider_pkce_and_store(tmp_path, provider, correct_state):
+    from fastapi.testclient import TestClient
+
+    from hanakura.api.app import create_app
+
+    host = HostBrowser(correct_state)
+    provider.scope = "1"
+    store = FileCredentialStore(tmp_path / "host-store")
+    s = build_services(data_dir=tmp_path / "data", environ={}, transport=httpx.MockTransport(provider), credential_store=store, browser_transport=host)
+    try:
+        # The real API uses cookies to bind UI polling to the initiating page, but the
+        # separate browser returns to the host transport and never needs that cookie.
+        with TestClient(create_app(s), base_url="http://127.0.0.1") as client:
+            response = client.get("/api/v1/auth/civitai/status")
+            assert response.json()["browser_managed"] is True
+            response = client.post("/api/v1/auth/civitai/start", json={"flow": "browser"})
+            assert response.status_code == 200
+            begun = response.json()
+            assert begun["opened_by_host"] is True and host.callback_path == "/civitai/callback"
+            for _ in range(50):
+                session = client.get("/api/v1/auth/civitai/sessions/" + begun["session_id"]).json()
+                if session["status"] in ("connected", "failed"):
+                    break
+                time.sleep(0.02)
+            assert session["status"] == ("connected" if correct_state else "failed")
+            assert "access-1" not in str(session) and "refresh-1" not in str(session)
+            if correct_state:
+                assert store.load().access_token == "access-1"
+                form = parse_qs(provider.requests[0].content.decode())
+                auth_url = parse_qs(urlsplit(host.opened[0][1]).query)
+                assert challenge_for(form["code_verifier"][0]) == auth_url["code_challenge"][0]
+                assert form["redirect_uri"] == ["http://127.0.0.1:12345/civitai/callback"]
+            else:
+                assert store.load() is None and provider.tokens == 0
+    finally:
+        s.close()
+    assert host.ended == ["host-flow"]
