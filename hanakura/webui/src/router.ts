@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 import { trackLocations } from '@/viewState';
+import { bootstrapAccessToken } from '@/stores/auth';
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/browse' },
@@ -14,6 +15,8 @@ if (import.meta.env.DEV) {
   routes.push({ path: '/dev/components', name: 'dev-components', component: () => import('@/views/DevComponentsView.vue') });
 }
 
+// Hash history caches its starting location, so consume any embedded credential before building it.
+bootstrapAccessToken();
 // Hash history: the UI works at any deployment sub-path with no server-side rewrites.
 export const router = createRouter({ history: createWebHashHistory(), routes });
 trackLocations(router);
