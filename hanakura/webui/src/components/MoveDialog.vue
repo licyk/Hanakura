@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoots, useTree } from '@/api/queries/library';
+import { viewGroup } from '@/api/viewGroup';
 import FolderTree from '@/components/FolderTree.vue';
 import { useI18n } from '@/i18n';
 import { AppButton, AppDialog, SelectField } from '@/ui';
@@ -13,7 +14,7 @@ const { t } = useI18n();
 const roots = useRoots();
 const target = ref<string | null>(null);
 const dir = ref('');
-const tree = useTree(target);
+const tree = useTree(() => !viewGroup || roots.data.value?.some((r) => r.id === target.value) ? target.value : null);
 watch(open, (v) => {
   if (v) {
     target.value = props.rootId;
@@ -21,6 +22,12 @@ watch(open, (v) => {
   }
 });
 const rootOptions = computed(() => (roots.data.value ?? []).map((r) => ({ value: r.id, label: r.name })));
+watch(rootOptions, (options) => {
+  if (viewGroup && target.value && !options.some((r) => r.value === target.value)) {
+    target.value = null;
+    dir.value = '';
+  }
+});
 </script>
 
 <template>

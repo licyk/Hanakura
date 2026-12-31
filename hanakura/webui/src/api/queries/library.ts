@@ -20,7 +20,7 @@ export function useEntries(rootId: MaybeRefOrGetter<string | null>, path: MaybeR
           params: { path: { root_id: toValue(rootId)! }, query: { path: toValue(path), kind: toValue(kind) ?? undefined } },
         }),
       ),
-    placeholderData: (prev) => prev,
+    placeholderData: viewGroup ? undefined : (prev) => prev,
   });
 }
 
@@ -30,7 +30,7 @@ export function useCombinedEntries(enabled: MaybeRefOrGetter<boolean>) {
     queryKey: keys.entries(COMBINED_VIEW_ID, ''),
     enabled: computed(() => toValue(enabled)),
     queryFn: () => unwrap(api.GET('/api/v1/library/combined/entries', viewGroup ? { params: { query: { group: viewGroup } } } : {})),
-    placeholderData: (prev) => prev,
+    placeholderData: viewGroup ? undefined : (prev) => prev,
   });
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useQueryClient } from '@tanstack/vue-query';
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { viewGroup } from '@/api/viewGroup';
 import { previewUrl, saveFile } from '@/api/client';
 import { COMBINED_VIEW_ID, keys } from '@/api/queries/keys';
@@ -63,8 +63,11 @@ const roots = useRoots();
 const m = useLibraryMutations();
 
 const str = (v: unknown) => (typeof v === 'string' ? v : null);
-const rootId = ref<string | null>(str(route.query.root) ?? prefs.prefs.lastRoot);
-const path = ref(str(route.query.path) ?? '');
+const rootId = ref<string | null>(viewGroup ? null : str(route.query.root) ?? prefs.prefs.lastRoot);
+const path = ref(viewGroup ? '' : str(route.query.path) ?? '');
+// A scoped link is only a request until the group's roots are known. Its path may belong to a
+// different group; a global preference must never become the first request in this page.
+let pendingLocation = viewGroup ? { root: str(route.query.root), path: str(route.query.path) ?? '' } : null;
 const kind = ref<string | null>(null);
 const direction = ref(1);
 
@@ -112,14 +115,42 @@ const sortedRoots = computed(() => {
  * it leads the root list, ahead of even the whole model directory, and is what the view opens on.
  */
 const combinedEnabled = computed(() => settings.data.value?.library.combined_view === true);
-const isCombined = computed(() => rootId.value === COMBINED_VIEW_ID);
+const isCombined = computed(() => activeRootId.value === COMBINED_VIEW_ID);
 // Watched in its own right: with the setting off, the settings arriving leave combinedEnabled false.
 const settingsKnown = computed(() => !!settings.data.value || settings.isError.value);
+const scopedReady = computed(() => roots.data.value !== undefined && settingsKnown.value);
+const allowedRoots = computed(() => new Set(sortedRoots.value.map((r) => r.id)));
+const allowedRoot = (id: string | null) => !!id && (!viewGroup || allowedRoots.value.has(id));
+const scopedIds = computed(() => [
+  ...(combinedEnabled.value && sortedRoots.value.length ? [COMBINED_VIEW_ID] : []),
+  ...sortedRoots.value.map((r) => r.id),
+]);
+// Gate the query inputs independently of the route watcher, including the instant a refresh
+// removes the current root. Never enable requests for a previously selected foreign root.
+const activeRootId = computed(() =>
+  !viewGroup || (scopedReady.value && scopedIds.value.includes(rootId.value ?? '')) ? rootId.value : null,
+);
+function selectScoped(location: { root: string | null; path: string }) {
+  if (!scopedReady.value) {
+    pendingLocation = location;
+    return;
+  }
+  const valid = scopedIds.value.includes(location.root ?? '');
+  rootId.value = valid ? location.root : scopedIds.value[0] ?? null;
+  path.value = valid && rootId.value !== COMBINED_VIEW_ID ? location.path : '';
+}
 
 watch(
   [sortedRoots, combinedEnabled, settingsKnown],
   ([list, combined, known]) => {
     if (!roots.data.value) return;
+    if (viewGroup) {
+      if (!scopedReady.value) return;
+      const location = pendingLocation ?? { root: rootId.value, path: path.value };
+      pendingLocation = null;
+      selectScoped(location);
+      return;
+    }
     // Whether "All folders" exists is not known until the settings arrive; a remembered or
     // first choice waits for them rather than settling on a root and never moving.
     if (!known && (rootId.value === null || rootId.value === COMBINED_VIEW_ID)) return;
@@ -132,24 +163,32 @@ watch(
   { immediate: true },
 );
 watch([rootId, path], ([r, p]) => {
-  if (r) prefs.prefs.lastRoot = r;
+  if (r && !viewGroup) prefs.prefs.lastRoot = r;
   route.replace({ root: r ?? undefined, path: p || undefined });
   if (!keepSelection.value) selection.value = new Map();
 });
+// With cached roots the initial selection happens before the state watcher; normalize that URL too.
+onMounted(() => {
+  if (viewGroup && scopedReady.value) route.replace({ root: activeRootId.value ?? undefined, path: path.value || undefined });
+});
 // A link pasted while this view is already open must move it, not only fill it on first load.
 route.onChange((q) => {
+  if (viewGroup) {
+    selectScoped({ root: str(q.root), path: str(q.path) ?? '' });
+    return;
+  }
   const nextRoot = str(q.root) ?? rootId.value;
   const nextPath = str(q.path) ?? '';
   if (nextRoot !== rootId.value) rootId.value = nextRoot;
   if (nextPath !== path.value) path.value = nextPath;
 });
 
-const entries = useEntries(() => (isCombined.value ? null : rootId.value), path, kind);
+const entries = useEntries(() => (isCombined.value ? null : activeRootId.value), path, kind);
 const combined = useCombinedEntries(isCombined);
-const tree = useTree(() => (isCombined.value ? null : rootId.value));
+const tree = useTree(() => (isCombined.value ? null : activeRootId.value));
 const root = computed(() => roots.data.value?.find((r) => r.id === rootId.value) ?? null);
 const current = computed(() => (isCombined.value ? combined : entries));
-const loading = computed(() => current.value.isPending.value);
+const loading = computed(() => (viewGroup && !scopedReady.value) || current.value.isPending.value);
 const failed = computed(() => current.value.isError.value);
 const failure = computed(() => (current.value.error?.value as Error | null | undefined)?.message);
 const rootOptions = computed(() => [
@@ -193,10 +232,11 @@ type Item = FolderItem | ModelItem;
 const items = computed<Item[]>(() => {
   // "All folders" holds folders only: a root with files is one entry, so no file is ever loose there.
   if (isCombined.value) {
-    return (combined.data.value?.folders ?? []).map(
+    return (combined.data.value?.folders ?? []).filter((folder) => allowedRoot(folder.root_id)).map(
       (folder): FolderItem => ({ type: 'folder', rootId: folder.root_id, label: folder.label, rootName: folder.root_name, isRoot: folder.is_root, folder }),
     );
   }
+  if (viewGroup && !activeRootId.value) return [];
   const id = rootId.value ?? '';
   const l = entries.data.value;
   return [
@@ -209,6 +249,7 @@ const refKey = (r: PathRef) => JSON.stringify([r.root_id, r.path]);
 const itemKey = (i: Item) => `${i.type}:${refKey(itemRef(i))}`;
 
 function openFolder(item: FolderItem) {
+  if (!allowedRoot(item.rootId)) return;
   if (!isCombined.value) return navigate(item.folder.path);
   direction.value = 1;
   rootId.value = item.rootId;
@@ -220,10 +261,11 @@ function openFolder(item: FolderItem) {
  * from, and opening one moves into that root.
  */
 const combinedTrees = computed(() =>
-  (combined.data.value?.folders ?? []).map((folder) => ({ key: refKey({ root_id: folder.root_id, path: folder.path }), folder, node: { name: folder.name, path: folder.path, folder_kind: folder.folder_kind ?? null, children: [] } })),
+  (combined.data.value?.folders ?? []).filter((folder) => allowedRoot(folder.root_id)).map((folder) => ({ key: refKey({ root_id: folder.root_id, path: folder.path }), folder, node: { name: folder.name, path: folder.path, folder_kind: folder.folder_kind ?? null, children: [] } })),
 );
 function onTreeSelect(to: string, inRoot?: string) {
   sideOpen.value = false;
+  if (!allowedRoot(inRoot ?? rootId.value)) return;
   if (!inRoot || inRoot === rootId.value) return navigate(to);
   direction.value = 1;
   rootId.value = inRoot;
@@ -309,6 +351,7 @@ const infoRoot = ref<string | null>(null);
 const infoPath = ref<string | null>(null);
 const infoRect = ref<DOMRect | null>(null);
 function openInfo(item: ModelItem, rect: DOMRect | null) {
+  if (!allowedRoot(item.rootId)) return;
   infoRoot.value = item.rootId;
   infoPath.value = item.model.path;
   infoRect.value = rect;
@@ -324,7 +367,7 @@ function startRename(ref_: PathRef, name: string, isFile: boolean) {
   renameOpen.value = true;
 }
 function doRename(newName: string) {
-  if (!renameTarget.value) return;
+  if (!renameTarget.value || !allowedRoot(renameTarget.value.ref.root_id)) return;
   m.rename.mutate(
     { ...renameTarget.value.ref, new_name: newName },
     { onSuccess: () => (renameOpen.value = false), onError: (e) => (renameError.value = (e as Error).message) },
@@ -338,6 +381,7 @@ function startMove(refs: PathRef[]) {
   moveOpen.value = true;
 }
 function doMove(dest: { rootId: string; dir: string }) {
+  if (!allowedRoot(dest.rootId) || !moveItems.value.length || !moveItems.value.every((item) => allowedRoot(item.root_id))) return;
   m.move.mutate(
     { items: moveItems.value, dest_root_id: dest.rootId, dest_dir: dest.dir, on_conflict: 'error' },
     {
@@ -398,6 +442,7 @@ function startDelete(refs: PathRef[]) {
   deleteOpen.value = true;
 }
 function doDelete() {
+  if (!deleteItems.value.length || !deleteItems.value.every((item) => allowedRoot(item.root_id))) return;
   m.remove.mutate(
     { items: deleteItems.value, permanent: permanent.value },
     {
@@ -411,8 +456,21 @@ function doDelete() {
   );
 }
 
+// A root may disappear with a dialog open; close it rather than let a stale operation target it.
+watch(allowedRoots, () => {
+  if (!viewGroup) return;
+  if (!allowedRoot(infoRoot.value)) {
+    infoOpen.value = false;
+    infoRoot.value = null;
+    infoPath.value = null;
+  }
+  if (renameTarget.value && !allowedRoot(renameTarget.value.ref.root_id)) renameOpen.value = false;
+  if (moveItems.value.some((item) => !allowedRoot(item.root_id))) moveOpen.value = false;
+  if (deleteItems.value.some((item) => !allowedRoot(item.root_id))) deleteOpen.value = false;
+});
+
 // Creating, importing and uploading need one folder to land in, which "All folders" is not.
-const canAdd = computed(() => !!rootId.value && !isCombined.value);
+const canAdd = computed(() => !!activeRootId.value && !isCombined.value);
 
 const folderOpen = ref(false);
 const folderName = ref('');
@@ -472,12 +530,12 @@ function saveRoot(form: { name: string | null; path: string; layout: 'comfyui' |
 }
 const removeRootOpen = ref(false);
 function doRemoveRoot() {
-  if (!rootId.value) return;
+  if (!rootId.value || !activeRootId.value) return;
   m.removeRoot.mutate(rootId.value, { onSuccess: () => (removeRootOpen.value = false) });
 }
 
 // A host application can fix the model folders; the actions that would change them are then gone.
-const rootsLocked = computed(() => meta.data.value?.roots_locked ?? false);
+const rootsLocked = computed(() => !!viewGroup || (meta.data.value?.roots_locked ?? false));
 const rootMenu = computed<MenuItem[]>(() =>
   rootsLocked.value
     ? []
@@ -523,6 +581,7 @@ function itemMenu(item: Item): MenuItem[] {
   ];
 }
 function onItemMenu(id: string, item: Item) {
+  if (!allowedRoot(item.rootId)) return;
   if (id === 'select' || id === 'deselect') return toggle(item, id === 'select');
   if (id === 'move') return startMove(actedOn(item));
   if (id === 'delete') return startDelete(actedOn(item));
@@ -534,11 +593,13 @@ function onItemMenu(id: string, item: Item) {
 
 /** While selecting, a click on an item toggles it rather than opening it; with modifiers it selects. */
 function onFolderClick(item: FolderItem, event?: MouseEvent) {
+  if (!allowedRoot(item.rootId)) return;
   if (event && selectWith(item, event)) return;
   if (selecting.value && !item.isRoot) return toggle(item, !isSelected(item));
   openFolder(item);
 }
 function onModelActivate(item: ModelItem, rect: DOMRect | null, event?: MouseEvent | KeyboardEvent) {
+  if (!allowedRoot(item.rootId)) return;
   if (event && selectWith(item, event)) return;
   if (selecting.value) return toggle(item, !isSelected(item));
   openInfo(item, rect);
@@ -600,7 +661,7 @@ function onGridKey(event: KeyboardEvent) {
 }
 
 function rescan() {
-  if (!rootId.value) return;
+  if (!rootId.value || !activeRootId.value) return;
   const targets = isCombined.value ? sortedRoots.value.map((r) => ({ rootId: r.id, path: '' })) : [{ rootId: rootId.value, path: path.value }];
   Promise.all(targets.map((v) => m.scan.mutateAsync(v))).then(
     () => snackbar.show(t('library.scanStarted')),

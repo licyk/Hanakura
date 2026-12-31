@@ -45,6 +45,11 @@ watch([open, rootId, () => props.kind, () => roots.data.value], async () => {
   suggesting.value = false;
   error.value = '';
   if (!open.value || !roots.data.value || rootId.value === '__abs__') return;
+  if (viewGroup && rootId.value && !roots.data.value.some((r) => r.id === rootId.value)) {
+    rootId.value = null;
+    relDir.value = '';
+    return;
+  }
   if (!roots.data.value.length) {
     rootId.value = viewGroup ? null : '__abs__';
     return;

@@ -1,6 +1,6 @@
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { computed, ref, toValue } from 'vue';
+import { computed, reactive, ref, toValue, watchEffect } from 'vue';
 import FolderTree from '@/components/FolderTree.vue';
 import ModelCard from '@/components/ModelCard.vue';
 import MoveDialog from '@/components/MoveDialog.vue';
@@ -8,24 +8,30 @@ import SelectionBar from '@/components/SelectionBar.vue';
 import { AppMenu, Breadcrumbs, IconButton, PathText, SelectField, icons } from '@/ui';
 import LibraryView from '@/views/LibraryView.vue';
 
-const queries = vi.hoisted(() => ({ entries: vi.fn(), combined: vi.fn(), replace: vi.fn(), saveFile: vi.fn(), mutations: {} as Record<string, { mutate: ReturnType<typeof vi.fn> }> }));
+const queries = vi.hoisted(() => ({ tree: vi.fn(), entries: vi.fn(), combined: vi.fn(), replace: vi.fn(), saveFile: vi.fn(), mutations: {} as Record<string, { mutate: ReturnType<typeof vi.fn> }> }));
 // ``late`` holds the settings back until a test hands them over through ``data``, as a slow answer would.
 const library = vi.hoisted(() => ({ settings: { delete_to_trash: true } as Record<string, unknown>, late: false, data: null as { value: unknown } | null }));
 vi.mock('@/api/client', () => ({ previewUrl: (root: string, path: string) => `preview:${root}:${path}`, saveFile: queries.saveFile }));
+const route = reactive<{ query: Record<string, string> }>({ query: {} });
+const scope = vi.hoisted(() => ({ group: null as string | null, preference: null as string | null }));
+vi.mock('@/api/viewGroup', () => ({ get viewGroup() { return scope.group; } }));
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: {} }),
+  useRoute: () => route,
   useRouter: () => ({ replace: queries.replace }),
 }));
 vi.mock('@tanstack/vue-query', () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
 // A plain holder, not a ref: vi.hoisted runs before the imports this file makes.
-const roots = vi.hoisted(() => ({ list: [] as Record<string, unknown>[], tree: null as Record<string, unknown> | null }));
+const roots = vi.hoisted(() => ({ list: [] as Record<string, unknown>[], tree: null as Record<string, unknown> | null, late: false, data: null as { value: Record<string, unknown>[] | undefined } | null }));
 vi.mock('@/api/queries/library', async () => {
   const { computed: c, ref: r } = await import('vue');
   return {
-    useRoots: () => ({ data: c(() => roots.list), isSuccess: r(true) }),
+    useRoots: () => {
+      roots.data = r<Record<string, unknown>[] | undefined>(roots.late ? undefined : roots.list);
+      return { data: roots.data, isSuccess: c(() => roots.data!.value !== undefined) };
+    },
     useEntries: queries.entries,
     useCombinedEntries: queries.combined,
-    useTree: () => ({ data: r(roots.tree) }),
+    useTree: queries.tree,
     useLibraryMutations: () => {
       queries.mutations = Object.fromEntries(
         ['rename', 'move', 'remove', 'createFolder', 'importPaths', 'addRoot', 'updateRoot', 'removeRoot', 'scan']
@@ -42,7 +48,7 @@ vi.mock('@/api/queries/app', () => ({
     return { data: library.data, isError: ref(false) };
   },
 }));
-vi.mock('@/stores/preferences', () => ({ usePreferencesStore: () => ({ prefs: { lastRoot: null, libraryView: 'grid' } }) }));
+vi.mock('@/stores/preferences', () => ({ usePreferencesStore: () => ({ prefs: { get lastRoot() { return scope.preference; }, set lastRoot(value: string | null) { scope.preference = value; }, libraryView: 'grid' } }) }));
 const uploads = vi.hoisted(() => ({ enqueue: vi.fn() }));
 vi.mock('@/stores/uploads', () => ({ useUploadsStore: () => ({ onFinished: () => () => {}, enqueue: uploads.enqueue }) }));
 vi.mock('@/stores/downloads', () => ({ useDownloadsStore: () => ({ drawerOpen: false }) }));
@@ -51,6 +57,11 @@ vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, kindLabel:
 beforeEach(() => {
   roots.list = [{ id: 'models', name: 'All models', path: '/models', exists: true }];
   roots.tree = null;
+  roots.late = false;
+  scope.group = null;
+  scope.preference = null;
+  route.query = {};
+  queries.tree.mockImplementation(() => ({ data: ref(roots.tree) }));
   library.settings = { delete_to_trash: true };
   library.late = false;
   queries.combined.mockReturnValue({ data: computed(() => undefined), isPending: ref(false), isError: ref(false) });
@@ -789,6 +800,76 @@ describe('the keyboard and modifier clicks', () => {
     expect(count(wrapper)).toBe(4);
     expect(wrapper.findComponent({ name: 'ModelInfoDialog' }).props('open')).toBe(false);
     expect(toValue(queries.entries.mock.lastCall![1])).toBe('');
+    wrapper.unmount();
+  });
+});
+
+describe('scoped library root validation', () => {
+  it('does not request a foreign remembered or linked root while awaiting the group', async () => {
+    scope.group = 'A';
+    scope.preference = 'B:models';
+    route.query = { root: 'B:models', path: 'loras' };
+    roots.late = true;
+    library.late = true;
+    const entries: [string, string][] = [];
+    const trees: string[] = [];
+    queries.entries.mockImplementation((root, path) => {
+      watchEffect(() => {
+        if (toValue(root)) entries.push([toValue(root), toValue(path)]);
+      });
+      return { data: computed(() => undefined), isPending: ref(false), isError: ref(false) };
+    });
+    queries.tree.mockImplementation((root) => {
+      watchEffect(() => { if (toValue(root)) trees.push(toValue(root)); });
+      return { data: ref(null) };
+    });
+    const wrapper = shallowMount(LibraryView, {
+      global: { stubs: { FileDropZone: { template: '<div><slot /></div>' }, ModelGrid: true } },
+    });
+    await flushPromises();
+    expect(entries).toEqual([]);
+    expect(trees).toEqual([]);
+    roots.data!.value = [{ id: 'A:models', name: 'A models', path: '/models/a', exists: true }];
+    await flushPromises();
+    expect(entries).toEqual([]);
+    library.data!.value = { library: { combined_view: false } };
+    await flushPromises();
+    expect(entries).toEqual([['A:models', '']]);
+    expect(trees).toEqual(['A:models']);
+    expect(scope.preference).toBe('B:models');
+    route.query = { root: 'B:models', path: 'other' };
+    await flushPromises();
+    expect(entries.every(([id]) => id === 'A:models')).toBe(true);
+    expect(toValue(queries.entries.mock.calls[0][1])).toBe('');
+    roots.data!.value = [];
+    await flushPromises();
+    expect(toValue(queries.entries.mock.calls[0][0])).toBeNull();
+    expect(wrapper.findComponent({ name: 'EmptyState' }).props('title')).toBe('library.noRootsTitle');
+    expect(scope.preference).toBe('B:models');
+    wrapper.unmount();
+  });
+
+  it('retains a valid scoped link and opens the combined view only when the group has roots', async () => {
+    scope.group = 'A';
+    scope.preference = 'B:models';
+    route.query = { root: 'A:models', path: 'loras' };
+    roots.list = [{ id: 'A:models', name: 'A models', path: '/models/a', exists: true }];
+    library.settings = { combined_view: true };
+    queries.entries.mockReturnValue({ data: computed(() => null), isPending: ref(false), isError: ref(false) });
+    const wrapper = shallowMount(LibraryView, {
+      global: { stubs: { FileDropZone: { template: '<div><slot /></div>' }, ModelGrid: true } },
+    });
+    await flushPromises();
+    expect(toValue(queries.entries.mock.calls[0][0])).toBe('A:models');
+    expect(toValue(queries.entries.mock.calls[0][1])).toBe('loras');
+    route.query = { root: 'B:models', path: 'other' };
+    await flushPromises();
+    expect(toValue(queries.combined.mock.calls[0][0])).toBe(true);
+    expect(toValue(queries.entries.mock.calls[0][0])).toBeNull();
+    roots.data!.value = [];
+    await flushPromises();
+    expect(toValue(queries.combined.mock.calls[0][0])).toBe(false);
+    expect(scope.preference).toBe('B:models');
     wrapper.unmount();
   });
 });
